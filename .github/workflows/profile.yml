@@ -1,0 +1,266 @@
+name: Generate ASCII GitHub profile
+'on':
+  workflow_dispatch: {}
+  push:
+    paths:
+    - .github/workflows/profile.yml
+  schedule:
+  - cron: 23 4 * * *
+permissions:
+  contents: write
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Prepare generator (1/3)
+      run: |
+        cat > "$RUNNER_TEMP/profile_generator.py" <<'PROFILE_PART'
+        import base64, zlib, os, json, urllib.request
+        from datetime import datetime, timezone
+        from pathlib import Path
+        from xml.sax.saxutils import escape
+
+        # Photo-derived ASCII cells, 76 columns x 50 rows, with individual shading.
+        # No raster image or font file is required. The SVG draws fixed character outlines.
+        # Natural uses the original brightness; inverted is an alternative terminal-art style.
+        PORTRAIT_STYLE = "natural"
+        PORTRAIT_DATA = {'natural': (
+            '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'
+            'S0Ip2hjtsf8EsQA1ZQ=='
+        ), 'inverted': (
+            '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'
+        PROFILE_PART
+    - name: Prepare generator (2/3)
+      run: |
+        cat >> "$RUNNER_TEMP/profile_generator.py" <<'PROFILE_PART'
+            'a6AwlHnrN2GUcQNd15tZLVfianKUZEgJWijp8Z8YetLfne/vHWcu14rUIqlAKkAH8Wm1CdUmGUG9rH+29ra+ae2N9qn35Xk02r5A'
+            'PmR+KWfANeYSOR1+oqWbq+E27TM2+eySN4hp0PR+rm6m84PedQQx6evDOBuk9FeGgBGO4XwEsHKyeRY9CLzAtOYKvqleQGdwq3qK'
+            '1EtVeA2ZpX7QgagbFbzhPj8sJIfIebXCViHlk1K8P+AMOqxewVdQdWwS44zFEX6FWAeSs8B7lr9YQ+HHZqWcxXBs1jbDr7VN8ma4'
+            'U9vAlDNOTBUXMsTFuJTkgEF+js0jA/yhoJ9/qD8YhHATPdmo1bhr3ESXnTfwNVSBv1dvoJP4LmOhUK1Vi5l3W2wbAReYh0ghLlFP'
+            'oQLbKZxPyvEBfBBX4Qq1HlXo9awbXo5NaI+mUYqv4AbtgrzWN5l3WsPEWWQbQ7JVW21fA9fKaeYGJRw6xQSa6p3p/RB+Ie0nZepp'
+            'Hge9AwR/YFAv6tYKmSdrNe6wbnZR/VG9icrYVH4aHcdXGaZTBnO+qBhfUs+gvfhTkqEeJs0o31ZNLpPTUj1pQMXqJVypluFStQZV'
+            '4VbnFXTV0Z/aWVcpT9kF14jr5Jk0mbMLDrgkKQVqNFX0sOmZ8h4l5o1Ebzz1M++1RdsJ87Ud9ix4lre1v5VnZeA1dF1tc95CDbgF'
+            'N6EyZ4N6HR3DN/F1dNhWj4pYfM6rdagEN6m1aDXZRM6SZnKRnJSa1HJcjUttR0m1rdR2jDSojDnbKbUWP5Czkwt/Uk6jSc2Xy1y7'
+            '3HOiltIVYjrzYbPYVJhMx9HZ3hQ2ZcyL8rk+lqvIAc8FdLJDby9Gxhr7EGNJvYOq1Eb27MO4Hjfg0+SqegxX2qrRt7iG3EQFqBDX'
+            's2wrw5fVrH8D+FI5lg=='
+        )}
+        GLYPH_PATHS = {
+            '!': 'M516 1493H719V838L698 481H537L516 838ZM516 254H719V0H516Z',
+            '$': 'M692 580V146Q802 149 864.0 207.0Q926 265 926 365Q926 458 870.0 509.5Q814 561 692 580ZM592 770V1183Q488 1179 429.5 1123.0Q371 1067 371 973Q371 887 425.5 837.0Q480 787 592 770ZM692 -301H592L591 0Q489 5 388.5 28.0Q288 51 190 92V272Q290 210 391.5 177.0Q493 144 592 142V600Q392 631 291.0 722.0Q190 813 190 963Q190 1120 295.5 1213.5Q401 1307 592 1321V1556H692L693 1321Q772 1316 853.0 1301.0Q934 1286 1018 1260V1087Q933 1130 852.5 1153.5Q772 1177 692 1181V750Q898 719 1006.0 622.0Q1114 525 1114 371Q1114 217 997.5 114.0Q881 11 693 2Z',
+            '%': 'M696 319Q696 241 748.5 188.0Q801 135 879 135Q956 135 1009.5 188.5Q1063 242 1063 319Q1063 396 1009.0 450.0Q955 504 879 504Q801 504 748.5 451.0Q696 398 696 319ZM561 319Q561 454 653.0 546.5Q745 639 879 639Q943 639 1000.5 615.0Q1058 591 1104 545Q1150 498 1175.0 440.0Q1200 382 1200 319Q1200 186 1107.0 93.0Q1014 0 879 0Q743 0 652.0 91.5Q561 183 561 319ZM121 465 86 561 1128 979 1169 883ZM168 1112Q168 1033 220.5 980.5Q273 928 352 928Q429 928 483.0 981.5Q537 1035 537 1112Q537 1189 483.0 1242.5Q429 1296 352 1296Q275 1296 221.5 1243.0Q168 1190 168 1112ZM33 1112Q33 1247 125.0 1339.5Q217 1432 352 1432Q416 1432 474.5 1408.0Q533 1384 578 1339Q623 1294 647.5 1235.5Q672 1177 672 1112Q672 978 579.0 885.5Q486 793 352 793Q217 793 125.0 885.0Q33 977 33 1112Z',
+            '&': 'M547 907 963 348Q1002 397 1021.0 472.0Q1040 547 1040 651Q1040 683 1037 753L1036 760H1200V721Q1200 560 1163.0 438.5Q1126 317 1051 229L1221 0H1008L930 109Q847 39 754.0 5.0Q661 -29 555 -29Q339 -29 198.0 105.5Q57 240 57 444Q57 581 126.0 698.0Q195 815 334 915Q284 987 260.0 1056.0Q236 1125 236 1196Q236 1346 335.5 1433.0Q435 1520 608 1520Q673 1520 738.5 1508.0Q804 1496 874 1473V1290Q815 1329 752.5 1347.5Q690 1366 621 1366Q524 1366 468.0 1320.5Q412 1275 412 1198Q412 1139 441.0 1074.5Q470 1010 547 907ZM416 803Q324 730 278.5 648.5Q233 567 233 475Q233 324 333.0 224.5Q433 125 588 125Q630 125 676.0 137.0Q722 149 766 172Q793 187 810.5 198.5Q828 210 844 223Z',
+            '(': 'M885 1554Q752 1326 686.5 1099.5Q621 873 621 643Q621 414 686.5 187.0Q752 -40 885 -270H725Q574 -32 500.0 193.5Q426 419 426 643Q426 866 500.0 1092.0Q574 1318 725 1554Z',
+            ')': 'M348 1554H508Q659 1318 733.0 1092.0Q807 866 807 643Q807 418 733.0 192.0Q659 -34 508 -270H348Q481 -38 546.5 189.0Q612 416 612 643Q612 871 546.5 1098.0Q481 1325 348 1554Z',
+            '*': 'M1067 1247 709 1053 1067 858 1010 760 674 963V586H559V963L223 760L166 858L524 1053L166 1247L223 1346L559 1143V1520H674V1143L1010 1346Z',
+            '+': 'M700 1171V727H1145V557H700V113H532V557H88V727H532V1171Z',
+            '/': 'M889 1493H1079L293 -190H102Z',
+            '0': 'M483 750Q483 805 521.5 845.0Q560 885 614 885Q670 885 710.0 845.0Q750 805 750 750Q750 694 710.5 655.0Q671 616 614 616Q558 616 520.5 654.0Q483 692 483 750ZM616 1360Q475 1360 405.5 1208.0Q336 1056 336 745Q336 435 405.5 283.0Q475 131 616 131Q758 131 827.5 283.0Q897 435 897 745Q897 1056 827.5 1208.0Q758 1360 616 1360ZM616 1520Q855 1520 977.5 1324.0Q1100 1128 1100 745Q1100 363 977.5 167.0Q855 -29 616 -29Q377 -29 255.0 167.0Q133 363 133 745Q133 1128 255.0 1324.0Q377 1520 616 1520Z',
+            '1': 'M270 170H584V1311L246 1235V1419L582 1493H784V170H1094V0H270Z',
+            ':': 'M489 1063H741V760H489ZM489 305H741V0H489Z',
+            ';': 'M502 303H754V96L557 -287H403L502 96ZM489 1063H741V760H489Z',
+            '?': 'M684 401H494V555Q494 653 524.5 721.5Q555 790 639 872L729 961Q791 1020 814.5 1064.0Q838 1108 838 1157Q838 1246 772.5 1301.0Q707 1356 598 1356Q520 1356 431.0 1321.5Q342 1287 244 1219V1407Q338 1464 433.5 1492.0Q529 1520 633 1520Q819 1520 929.5 1424.0Q1040 1328 1040 1167Q1040 1091 1006.5 1025.5Q973 960 879 868L791 782Q722 716 703.0 674.0Q684 632 684 571V524ZM487 254H690V0H487Z',
+            '@': 'M1038 545Q1038 674 974.0 751.5Q910 829 803 829Q696 829 631.5 751.5Q567 674 567 545Q567 415 631.5 337.5Q696 260 803 260Q910 260 974.0 337.5Q1038 415 1038 545ZM1178 135H1034V246Q997 183 931.5 149.0Q866 115 784 115Q623 115 517.5 236.0Q412 357 412 545Q412 733 517.5 854.0Q623 975 784 975Q864 975 931.0 940.0Q998 905 1034 844V907Q1034 1063 946.0 1158.0Q858 1253 713 1253Q467 1253 321.5 1061.5Q176 870 176 543Q176 214 341.0 19.0Q506 -176 780 -176Q834 -176 888.0 -166.0Q942 -156 999 -135L1047 -270Q984 -295 922.5 -307.0Q861 -319 803 -319Q446 -319 236.5 -86.0Q27 147 27 543Q27 933 215.0 1164.0Q403 1395 719 1395Q928 1395 1053.0 1262.0Q1178 1129 1178 905Z',
+            'C': 'M1073 53Q996 12 915.0 -8.5Q834 -29 743 -29Q456 -29 297.5 174.0Q139 377 139 745Q139 1111 298.5 1315.5Q458 1520 743 1520Q834 1520 915.0 1499.5Q996 1479 1073 1438V1231Q999 1292 914.0 1324.0Q829 1356 743 1356Q546 1356 448.0 1204.0Q350 1052 350 745Q350 439 448.0 287.0Q546 135 743 135Q831 135 915.5 167.0Q1000 199 1073 260Z',
+            'J': 'M109 61V297Q200 216 297.0 175.5Q394 135 498 135Q641 135 697.5 209.5Q754 284 754 487V1323H373V1493H956V487Q956 205 850.5 88.0Q745 -29 498 -29Q402 -29 307.0 -7.0Q212 15 109 61Z',
+            'L': 'M215 1493H418V170H1139V0H215Z',
+            'X': 'M86 1493H303L631 930L965 1493H1182L735 791L1214 0H997L631 643L236 0H18L518 791Z',
+            'Y': 'M37 1493H252L616 834L979 1493H1196L717 670V0H514V670Z',
+            'Z': 'M178 1493H1147V1339L367 170H1169V0H156V154L915 1323H178Z',
+            '[': 'M463 1556H887V1413H647V-127H887V-270H463Z',
+            '\\': 'M293 1493 1079 -190H889L102 1493Z',
+            ']': 'M770 1556V-270H346V-127H586V1413H346V1556Z',
+            '^': 'M705 1493 1161 936H983L616 1331L250 936H72L528 1493Z',
+            'c': 'M1061 57Q987 14 908.5 -7.5Q830 -29 748 -29Q488 -29 341.5 127.0Q195 283 195 559Q195 835 341.5 991.0Q488 1147 748 1147Q829 1147 906.0 1126.0Q983 1105 1061 1061V868Q988 933 914.5 962.0Q841 991 748 991Q575 991 482.0 879.0Q389 767 389 559Q389 352 482.5 239.5Q576 127 748 127Q844 127 920.0 156.5Q996 186 1061 248Z',
+            'd': 'M858 977V1556H1042V0H858V141Q812 58 735.5 14.5Q659 -29 559 -29Q356 -29 239.5 128.5Q123 286 123 563Q123 836 240.0 991.5Q357 1147 559 1147Q660 1147 737.0 1103.5Q814 1060 858 977ZM317 559Q317 345 385.0 236.0Q453 127 586 127Q719 127 788.5 237.0Q858 347 858 559Q858 772 788.5 881.5Q719 991 586 991Q453 991 385.0 882.0Q317 773 317 559Z',
+            'f': 'M1063 1556V1403H854Q755 1403 716.5 1362.5Q678 1322 678 1219V1120H1063V977H678V0H494V977H195V1120H494V1198Q494 1382 578.5 1469.0Q663 1556 842 1556Z',
+            'i': 'M256 1120H727V143H1092V0H178V143H543V977H256ZM543 1556H727V1323H543Z',
+            'j': 'M600 -20V977H283V1120H784V-20Q784 -215 694.5 -320.5Q605 -426 440 -426H186V-270H420Q510 -270 555.0 -207.5Q600 -145 600 -20ZM600 1556H784V1323H600Z',
+            'k': 'M236 1556H426V655L909 1120H1133L692 698L1202 0H977L563 578L426 449V0H236Z',
+            'm': 'M676 1006Q710 1078 762.5 1112.5Q815 1147 889 1147Q1024 1147 1079.5 1042.5Q1135 938 1135 649V0H967V641Q967 878 940.5 935.5Q914 993 844 993Q764 993 734.5 931.5Q705 870 705 641V0H537V641Q537 881 508.5 937.0Q480 993 406 993Q333 993 304.5 931.5Q276 870 276 641V0H109V1120H276V1024Q309 1084 358.5 1115.5Q408 1147 471 1147Q547 1147 597.5 1112.0Q648 1077 676 1006Z',
+            'n': 'M1051 694V0H866V694Q866 845 813.0 916.0Q760 987 647 987Q518 987 448.5 895.5Q379 804 379 633V0H195V1120H379V952Q428 1048 512.0 1097.5Q596 1147 711 1147Q882 1147 966.5 1034.5Q1051 922 1051 694Z',
+            'p': 'M375 141V-426H190V1120H375V977Q421 1060 497.5 1103.5Q574 1147 674 1147Q877 1147 992.5 990.0Q1108 833 1108 555Q1108 282 992.0 126.5Q876 -29 674 -29Q572 -29 495.5 14.5Q419 58 375 141ZM915 559Q915 773 847.5 882.0Q780 991 647 991Q513 991 444.0 881.5Q375 772 375 559Q375 347 444.0 237.0Q513 127 647 127Q780 127 847.5 236.0Q915 345 915 559Z',
+            'q': 'M332 555Q332 341 399.5 232.0Q467 123 600 123Q733 123 801.5 232.5Q870 342 870 555Q870 768 801.5 877.5Q733 987 600 987Q467 987 399.5 878.0Q332 769 332 555ZM870 139Q825 56 748.5 11.5Q672 -33 571 -33Q370 -33 253.5 122.5Q137 278 137 551Q137 829 253.0 986.0Q369 1143 571 1143Q671 1143 747.5 1099.5Q824 1056 870 973V1116H1055V-430H870Z',
+            'r': 'M1155 889Q1096 935 1035.0 956.0Q974 977 901 977Q729 977 638.0 869.0Q547 761 547 557V0H362V1120H547V901Q593 1020 688.5 1083.5Q784 1147 915 1147Q983 1147 1042.0 1130.0Q1101 1113 1155 1077Z',
+            'u': 'M195 424V1118H379V424Q379 273 432.5 202.0Q486 131 598 131Q728 131 797.0 222.5Q866 314 866 485V1118H1051V0H866V168Q817 71 732.5 21.0Q648 -29 535 -29Q363 -29 279.0 83.5Q195 196 195 424Z',
+            'v': 'M100 1120H291L616 180L942 1120H1133L735 0H498Z',
+            'w': 'M0 1120H182L377 215L537 793H694L856 215L1051 1120H1233L971 0H795L616 614L438 0H262Z',
+            'x': 'M1118 1120 717 584 1157 0H944L616 449L289 0H76L516 584L115 1120H319L616 715L911 1120Z',
+            'z': 'M227 1122H1040V954L397 150H1040V0H203V170L846 975H227Z',
+            '{': 'M1012 -190V-334H948Q699 -334 614.5 -260.0Q530 -186 530 35V274Q530 425 476.5 483.0Q423 541 283 541H221V684H283Q424 684 477.0 741.0Q530 798 530 948V1188Q530 1409 614.5 1482.5Q699 1556 948 1556H1012V1413H942Q802 1413 759.5 1369.5Q717 1326 717 1184V936Q717 779 671.5 708.0Q626 637 516 612Q627 585 672.0 514.0Q717 443 717 287V39Q717 -104 759.5 -147.0Q802 -190 942 -190Z',
+            '|': 'M702 1565V-483H530V1565Z',
+            '}': 'M221 -190H289Q430 -190 473.0 -146.0Q516 -102 516 39V287Q516 443 561.0 514.0Q606 585 717 612Q607 637 561.5 708.0Q516 779 516 936V1184Q516 1325 473.0 1369.0Q430 1413 289 1413H221V1556H283Q532 1556 616.0 1482.5Q700 1409 700 1188V948Q700 798 753.5 741.0Q807 684 948 684H1012V541H948Q807 541 753.5 483.0Q700 425 700 274V35Q700 -186 616.0 -260.0Q532 -334 283 -334H221Z',
+            '~': 'M1145 780V606Q1070 547 998.5 519.5Q927 492 848 492Q758 492 645 543Q623 553 612 557Q535 590 483.5 602.0Q432 614 381 614Q302 614 231.5 584.5Q161 555 88 492V666Q166 726 239.0 753.0Q312 780 395 780Q448 780 498.0 769.0Q548 758 622 727Q634 722 655 712Q771 657 864 657Q934 657 1002.5 687.5Q1071 718 1145 780Z',
+        }
+
+        COLS, ROWS = 76, 50
+
+        def portrait_svg(theme):
+            data = zlib.decompress(base64.b64decode(PORTRAIT_DATA[PORTRAIT_STYLE]))
+            assert len(data) == COLS * ROWS * 2
+            # Explicit vector glyph geometry ensures no browser font substitution.
+            fg = "#dce3ec" if theme == "dark" else "#24292f"
+            bg = (22, 27, 34) if theme == "dark" else (246, 248, 250)
+            ink = (220, 227, 236) if theme == "dark" else (36, 41, 47)
+            parts = []
+            parts.append(f'<g fill="{fg}" aria-label="ASCII portrait of Vijaykumar Barai">')
+            # Original character cell aspect ratio, fixed on every browser.
+            pitch_x, pitch_y = 3.9, 8.45
+            scale = (pitch_x / 0.60205) / 2048
+            for i in range(COLS * ROWS):
+                c, opacity = data[i*2:i*2+2]
+                if c == 32 or opacity == 0:
+                    continue
+                x = 12 + (i % COLS) * pitch_x
+                y = 15 + (i // COLS) * pitch_y
+                color = "#" + "".join(f"{round(b+(f-b)*opacity/255):02x}" for b,f in zip(bg,ink))
+                parts.append(f'<path d="{GLYPH_PATHS[chr(c)]}" transform="translate({x:.3f} {y:.3f}) scale({scale:.8f} {-scale:.8f})" fill="{color}"/>')
+            parts.append('</g>')
+            return parts
+
+        # Edit your professional information here.
+        SECTIONS = [
+            ("vijay@barai", [
+                ("Name", "Vijaykumar Barai"),
+                ("Host", "Smart DCC"),
+                ("Role", "Forecasting Analytics Manager"),
+        PROFILE_PART
+    - name: Prepare generator (3/3)
+      run: "cat >> \"$RUNNER_TEMP/profile_generator.py\" <<'PROFILE_PART'\n        (\"Location\", \"United Kingdom\"),\n        (\"Education\", \"MSc Statistics\"),\n    ]),\n    (None, [\n        (\"Languages.Programming\"\
+        , \"Python, R, SQL\"),\n        (\"Expertise\", \"Machine Learning, Forecasting\"),\n        (\"Methods\", \"Time Series, Statistics\"),\n        (\"Tools\", \"Power BI, R Shiny, Redshift\"),\n\
+        \    ]),\n    (None, [\n        (\"Hobbies.Sports\", \"Taekwondo, MMA, Table Tennis\"),\n        (\"Hobbies.Other\", \"Cars, Travel, Long Drives\"),\n    ]),\n    (\"Contact\", [\n        (\"LinkedIn\"\
+        , \"linkedin.com/in/vjbarai\"),\n    ]),\n]\n\ndef api(path):\n    req = urllib.request.Request(\"https://api.github.com/\" + path, headers={\n        \"Authorization\": \"Bearer \" + os.environ[\"\
+        GH_TOKEN\"],\n        \"Accept\": \"application/vnd.github+json\",\n        \"X-GitHub-Api-Version\": \"2022-11-28\",\n        \"User-Agent\": \"profile-readme-generator\",\n    })\n    with urllib.request.urlopen(req,\
+        \ timeout=30) as response:\n        return json.load(response)\n\ndef stats():\n    if os.environ.get(\"PROFILE_TEST\") == \"1\":\n        return [(\"Repos\", \"\u2014\"), (\"Stars\", \"\u2014\"\
+        ), (\"Followers\", \"\u2014\"), (\"Last Updated\", \"Preview\")]\n    user = os.environ[\"GITHUB_REPOSITORY_OWNER\"]\n    profile = api(\"users/\" + user)\n    stars, page = 0, 1\n    while True:\n\
+        \        repos = api(f\"users/{user}/repos?type=owner&per_page=100&page={page}\")\n        stars += sum(r[\"stargazers_count\"] for r in repos)\n        if len(repos) < 100:\n            break\n\
+        \        page += 1\n    return [(\"Repos\", str(profile[\"public_repos\"])), (\"Stars\", str(stars)),\n            (\"Followers\", str(profile[\"followers\"])),\n            (\"Last Updated\", datetime.now(timezone.utc).strftime(\"\
+        %Y-%m-%d\"))]\n\ndef generate_svg(theme, sections):\n    if theme == \"dark\":\n        bg, art, heading, label, value, dots = \"#161b22\", \"#dce3ec\", \"#c0c5ce\", \"#d19a66\", \"#9abce5\", \"\
+        #57606a\"\n    else:\n        bg, art, heading, label, value, dots = \"#f6f8fa\", \"#424b56\", \"#24292f\", \"#9a4d17\", \"#0550ae\", \"#8c959f\"\n    width, height, left, step = 855, 449, 321,\
+        \ 7.83\n    parts = [f'<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\">',\n        \
+        \     f'<rect width=\"{width}\" height=\"{height}\" rx=\"9\" fill=\"{bg}\"/>',\n             '<g font-family=\"Consolas, Liberation Mono, DejaVu Sans Mono, monospace\" font-size=\"13\" xml:space=\"\
+        preserve\">']\n    def text(x, y, s, color):\n        weight = \"normal\" if color == art else \"bold\"\n        size = 11.4 if color == art else 13\n        parts.append(f'<text x=\"{x:.2f}\" y=\"\
+        {y}\" fill=\"{color}\" font-weight=\"{weight}\" font-size=\"{size}\">{escape(s)}</text>')\n    parts.extend(portrait_svg(theme))\n    y = 24\n    for idx, (title, rows) in enumerate(sections):\n\
+        \        if idx:\n            y += 15\n        if title:\n            text(left, y, title, heading)\n            start = left + (len(title)+2)*step\n            parts.append(f'<path d=\"M{start:.2f}\
+        \ {y-4} H840\" stroke=\"{dots}\" stroke-width=\"1\"/>')\n            y += 17\n        for key, val in rows:\n            key += \":\"\n            n = 66 - len(key) - len(val) - 2\n            if\
+        \ n < 1:\n                raise ValueError(f\"Profile line too long: {key} {val}\")\n            text(left, y, key, label)\n            text(left+(len(key)+1)*step, y, \".\"*n, dots)\n         \
+        \   text(left+(len(key)+n+2)*step, y, val, value)\n            y += 17\n    parts.append('</g></svg>')\n    if y-17 > height-8:\n        raise ValueError(\"Profile exceeds SVG height\")\n    Path(theme+\"\
+        .svg\").write_text(\"\".join(parts), encoding=\"utf-8\")\n\nall_sections = SECTIONS + [(\"GitHub Stats\", stats())]\nfor theme in (\"dark\", \"light\"):\n    generate_svg(theme, all_sections)\n\n\
+        Path(\"README.md\").write_text(\"\"\"\n![Vijaykumar Barai \u2014 forecasting analytics and data science](./dark.svg)\n\n[Connect on LinkedIn](https://www.linkedin.com/in/vjbarai/)\n\"\"\", encoding=\"\
+        utf-8\")\nPROFILE_PART\n"
+    - name: Generate profile
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: python3 "$RUNNER_TEMP/profile_generator.py"
+    - name: Publish profile
+      run: |-
+        git config user.name 'github-actions[bot]'
+        git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+        git add README.md dark.svg light.svg
+        git diff --cached --quiet || git commit -m 'Generate profile README'
+        git push
